@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; form-action 'none'; base-uri 'none'"><title>單一會話研究閱讀器</title><style>
+:root{color-scheme:light dark;--bg:#f5f5f4;--panel:#fff;--ink:#212529;--line:#d6d8dc;--accent:#146b64;--own:#e0f3e9}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}main{max-width:850px;margin:auto;padding:18px}h1{font-size:1.45rem;margin:0 0 8px}p{margin:7px 0 14px}section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:end}label{display:flex;flex-direction:column;gap:4px;flex:1;min-width:130px;font-size:.86rem}input,select,button{font:inherit;color:inherit;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--panel);max-width:100%}button{cursor:pointer}button:disabled{opacity:.45}#messages{display:grid;gap:10px}.message{padding:10px 13px;border:1px solid var(--line);border-radius:10px;background:var(--panel);overflow-wrap:anywhere;white-space:pre-wrap}.message.own{background:var(--own)}.meta{font-size:.78rem;white-space:normal;opacity:.8;margin-bottom:5px}.small{font-size:.85rem;opacity:.85}#error{color:#b92323;white-space:pre-wrap}#summary{white-space:pre-wrap}.page{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:14px 0} @media(prefers-color-scheme:dark){:root{--bg:#141719;--panel:#202427;--ink:#ecedf0;--line:#45494c;--own:#183b33}#error{color:#ffaaa5}}
+</style></head><body><main>
+<h1>單一會話研究閱讀器</h1><p class="small">離線使用。選取已合法匯出的單一會話 JSON；不連網、不儲存瀏覽器資料、不讀取微信資料庫。</p>
+<section><label>選擇 JSON 檔案 <input id="file" type="file" accept=".json,application/json"></label><div id="error" role="alert"></div><p id="summary" aria-live="polite">尚未開啟資料。</p><div class="controls"><button id="full" disabled>下載完整研究 TXT</button><button id="filtered" disabled>下載篩選結果</button><button id="clear">關閉資料</button></div></section>
+<section class="controls"><label>搜尋文字或發送者<input id="q" type="search" placeholder="輸入關鍵字"></label><label>開始日期<input id="start" type="date"></label><label>結束日期<input id="end" type="date"></label><label>發送方向<select id="who"><option value="">全部</option><option value="self">自己</option><option value="other">對方</option><option value="unknown">未確認／系統</option></select></label></section>
+<div class="page"><button id="prev" disabled>上一頁</button><span id="page">0 筆</span><button id="next" disabled>下一頁</button></div><div id="messages"></div><div class="page"><button id="prev2" disabled>上一頁</button><span id="page2"></span><button id="next2" disabled>下一頁</button></div></main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), SIZE=100;
+let all=[],selected=[],page=0,title='',generation=0,loaded=false;
+const str=x=>typeof x==='string'?x:'';
+function normalize(obj){
+ if(!obj||Array.isArray(obj)||!Array.isArray(obj.messages)||typeof obj.session!=='string'||!obj.session.trim()||obj.session.includes('@chatroom')) throw Error('需要單一私人會話 JSON（非群組或全帳號資料）。');
+ if(obj.count!==undefined&&obj.count!==obj.messages.length) throw Error('宣告筆數與資料不符。');
+ return obj.messages.map((m,i)=>{
+  if(!m||typeof m!=='object'||(m.session!==undefined&&m.session!==obj.session))throw Error('第 '+(i+1)+' 筆不屬於指定會話。');
+  const id=str(m.sender_wxid),self=str(obj.wxid);
+  let direction=['self','other','unknown'].includes(m.direction)?m.direction:'unknown';
+  if(id&&self)direction=id===self?'self':id===obj.session?'other':'unknown';
+  return {i:i+1,date:str(m.time_str),who:str(m.sender)||'未確認',direction,text:str(m.text)||str(m.content),type:str(m.type_name),server:str(m.server_id)||String(m.server_id??''),local:String(m.local_id??''),shard:String(m.shard??'')};
+ });
+}
+function refresh(reset=true){
+ if(reset)page=0;
+ const q=$('q').value.toLocaleLowerCase(),a=$('start').value,b=$('end').value,w=$('who').value;
+ selected=all.filter(m=>(!q||(m.text+' '+m.who+' '+m.type).toLocaleLowerCase().includes(q))&&(!a||(m.date&&m.date.slice(0,10)>=a))&&(!b||(m.date&&m.date.slice(0,10)<=b))&&(!w||m.direction===w));
+ const max=Math.max(0,Math.ceil(selected.length/SIZE)-1);page=Math.min(page,max);
+ const fragment=document.createDocumentFragment();
+ for(const m of selected.slice(page*SIZE,(page+1)*SIZE)){
+  const item=document.createElement('article');item.className='message'+(m.direction==='self'?' own':'');
+  const meta=document.createElement('div');meta.className='meta';meta.textContent='#'+m.i+' · '+(m.date||'時間未確認')+' · '+m.who+' · '+({self:'自己',other:'對方',unknown:'未確認／系統'}[m.direction])+(m.type?' · '+m.type:'');
+  const text=document.createElement('div');text.textContent=m.text||'[無文字內容]';item.append(meta,text);fragment.append(item);
+ }
+ $('messages').replaceChildren(fragment);
+ const label=selected.length?selected.length+' 筆 · 第 '+(page+1)+' / '+(max+1)+' 頁':'0 筆';
+ for(const id of ['page','page2'])$(id).textContent=label;
+ for(const id of ['prev','prev2'])$(id).disabled=page===0;
+ for(const id of ['next','next2'])$(id).disabled=page>=max;
+ $('full').disabled=!loaded;$('filtered').disabled=!selected.length;
+}
+function clear(){generation++;all=[];selected=[];loaded=false;page=0;title='';$('file').value='';$('error').textContent='';$('summary').textContent='尚未開啟資料。';for(const id of ['q','start','end','who'])$(id).value='';refresh();}
+$('file').addEventListener('change',async e=>{const g=++generation,f=e.target.files[0];if(!f)return;all=[];loaded=false;title='';$('error').textContent='';$('summary').textContent='正在讀取本機檔案…';refresh();try{const o=JSON.parse((await f.text()).replace(/^\uFEFF/,''));if(g!==generation)return;all=normalize(o);title=str(o.display)||'單一會話';loaded=true;const dates=all.map(m=>m.date).filter(Boolean).sort();const own=all.filter(m=>m.direction==='self').length,other=all.filter(m=>m.direction==='other').length;$('summary').textContent=title+'｜'+all.length+' 筆\n'+(dates[0]||'未知')+' ～ '+(dates.at(-1)||'未知')+'\n自己 '+own+'／對方 '+other+'／未確認 '+(all.length-own-other)+'\n來源僅限匯出檔，完整性仍需與原始微信核對。';refresh();}catch(err){if(g!==generation)return;$('error').textContent=String(err.message);$('summary').textContent='檔案未載入。';refresh();}});
+for(const id of ['q','start','end','who'])$(id).addEventListener('input',()=>refresh());
+for(const id of ['prev','prev2'])$(id).onclick=()=>{page--;refresh(false);$('messages').scrollIntoView()};
+for(const id of ['next','next2'])$(id).onclick=()=>{page++;refresh(false);$('messages').scrollIntoView()};
+function download(rows){const body=['單一會話：'+title,'匯出筆數：'+rows.length,'注意：僅為來源檔案範圍；未確認發送方向不可推定。','',...rows.map(m=>'['+m.i+'] '+(m.date||'時間未知')+' | '+m.who+' | '+m.direction+' | '+m.type+' | shard='+m.shard+' local='+m.local+'\n'+m.text+'\n')].join('\n');const url=URL.createObjectURL(new Blob([body],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='conversation-research.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+$('full').onclick=()=>download(all);$('filtered').onclick=()=>download(selected);$('clear').onclick=clear;
+</script></body></html>
