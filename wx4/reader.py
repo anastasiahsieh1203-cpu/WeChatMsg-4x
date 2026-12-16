@@ -274,11 +274,22 @@ class Wx4Data:
             try:
                 rows = con.execute(
                     "select id,username,local_type,alias,remark,nick_name,"
-                    "big_head_url,small_head_url,description from %s" % table)
+                    "cast(big_head_url as blob) as big_head_url,"
+                    "cast(small_head_url as blob) as small_head_url,description from %s" % table)
             except sqlite3.Error:
                 continue
             for r in rows:
                 d = dict(r)
+                # Avatar URLs may contain invalid UTF-8 in migrated databases.
+                # Do not apply lossy decoding to messages or account identifiers.
+                for field in ("big_head_url", "small_head_url"):
+                    value = d.get(field)
+                    if isinstance(value, bytes):
+                        try:
+                            value = value.decode("utf-8", "strict")
+                        except UnicodeDecodeError:
+                            value = ""
+                    d[field] = value if isinstance(value, str) and value.startswith(("https://", "http://")) else ""
                 d["_table"] = table
                 if d.get("id") is not None:
                     self.contacts.setdefault("#id:%s" % d["id"], d)
